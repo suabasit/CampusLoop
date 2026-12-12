@@ -2,7 +2,7 @@
 
 **A campus social network written from scratch in C++20. It runs as a desktop app and, through WebAssembly, in the browser.**
 
-[**Try the live demo**](https://suabasit.github.io/campusloop/) · no install, one-click demo accounts
+[**Try the live demo**](https://suabasit.github.io/CampusLoop/) · no install, one-click demo accounts
 
 ![The feed, insights, explore and story screens](docs/screenshots.png)
 
