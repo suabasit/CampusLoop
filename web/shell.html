@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CampusLoop - live demo</title>
+<meta name="description" content="A campus social network written from scratch in C++20, running in your browser through WebAssembly.">
+<link rel="icon" href="icon.png">
+<style>
+  @font-face { font-family: Inter; src: url(Inter-Medium.ttf); font-weight: 400; font-display: swap; }
+  @font-face { font-family: Inter; src: url(Inter-SemiBold.ttf); font-weight: 600; font-display: swap; }
+  :root { color-scheme: light dark; --bg: #f3f5f9; --ink: #16181d; --soft: #5a6070; --line: #d9dde6; --accent: #2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0e1014; --ink: #eef0f4; --soft: #a0a7b6; --line: #2a2e37; --accent: #7aa7ff; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 16px/1.55 Inter, system-ui, sans-serif; overflow: hidden; }
+  main { height: 100dvh; display: flex; justify-content: center; align-items: center; gap: 72px; padding: 24px 48px; }
+  aside { width: 360px; max-height: 100%; overflow: auto; }
+  aside img { width: 60px; display: block; }
+  h1 { font-size: 34px; line-height: 1.15; letter-spacing: -.02em; margin: 18px 0 10px; }
+  p { margin: 0 0 16px; color: var(--soft); }
+  ul { margin: 0 0 22px; padding-left: 18px; color: var(--soft); }
+  li { margin: 6px 0; }
+  .links { display: flex; gap: 18px; flex-wrap: wrap; }
+  a, .links button { color: var(--accent); font: inherit; font-weight: 600; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: none; }
+  a:hover, .links button:hover { text-decoration: underline; }
+  footer { margin-top: 26px; font-size: 14px; color: var(--soft); }
+  #stage { position: relative; width: 480px; height: min(900px, 100%); flex: none; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: #fff; box-shadow: 0 18px 50px rgb(10 20 50 / .14); }
+  canvas { display: block; outline: none; touch-action: none; }
+  #cover { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; background: var(--bg); padding: 24px; text-align: center; }
+  #cover[hidden] { display: none; }
+  #cover p { margin: 0; }
+  #bar { width: 180px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  @media (max-width: 940px) {
+    main { padding: 0; }
+    aside { display: none; }
+    #stage { width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <aside>
+    <img src="icon.png" alt="">
+    <h1>CampusLoop</h1>
+    <p>A campus social network written from scratch in C++20. This is the real desktop app, compiled to WebAssembly.</p>
+    <ul>
+      <li>Pick a demo account to log in with one click.</li>
+      <li>Like, comment, vote, post, or message Practice Buddy, who writes back.</li>
+      <li>Log in as Admin or Society to see what other roles can do.</li>
+    </ul>
+    <p>Everything you do stays in this browser.</p>
+    <div class="links">
+      <a id="source" href="#" target="_blank" rel="noopener" hidden>Source code</a>
+      <button id="reset" type="button">Reset demo</button>
+    </div>
+    <footer>Designed and built by Ahmad Basit</footer>
+  </aside>
+  <div id="stage">
+    <canvas id="canvas" tabindex="0" aria-label="CampusLoop app"></canvas>
+    <div id="cover">
+      <p id="message" role="status">Loading CampusLoop</p>
+      <div id="bar"><i></i></div>
+      <button id="again" type="button" hidden>Open again</button>
+    </div>
+  </div>
+</main>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const folders = ['/data', '/media'];
+
+  function showMessage(text, canReload) {
+    byId('message').textContent = text;
+    byId('bar').hidden = canReload;
+    byId('again').hidden = !canReload;
+    byId('cover').hidden = false;
+  }
+  byId('again').onclick = () => location.reload();
+
+  // On GitHub Pages the address already says which repository this is.
+  const owner = location.hostname.match(/^([^.]+)\.github\.io$/);
+  if (owner) {
+    const repo = location.pathname.split('/')[1] || location.hostname;
+    byId('source').href = `https://github.com/${owner[1]}/${repo}`;
+    byId('source').hidden = false;
+  }
+
+  byId('reset').onclick = () => {
+    sessionStorage.setItem('campusloop-reset', '1');
+    location.reload();
+  };
+
+  function removeSaved() {
+    return Promise.all(folders.map((name) => new Promise((done) => {
+      const request = indexedDB.deleteDatabase(name);
+      request.onsuccess = request.onerror = request.onblocked = done;
+    })));
+  }
+
+  var Module = {
+    canvas: byId('canvas'),
+    print: (text) => console.log(text),
+    printErr: (text) => console.warn(text),
+    setStatus: (text) => {
+      const part = text.match(/\((\d+(?:\.\d+)?)\/(\d+)\)/);
+      if (part) byId('bar').firstElementChild.style.width = `${100 * part[1] / part[2]}%`;
+    },
+    preRun: [() => {
+      // Accounts and pictures are kept in IndexedDB between visits.
+      addRunDependency('saved-data');
+      const ready = () => {
+        for (const name of folders) {
+          FS.mkdir(name);
+          FS.mount(IDBFS, { autoPersist: true }, name);
+        }
+        FS.syncfs(true, (problem) => {
+          if (problem) console.warn('Saved data is not available', problem);
+          removeRunDependency('saved-data');
+        });
+      };
+      if (sessionStorage.getItem('campusloop-reset')) {
+        sessionStorage.removeItem('campusloop-reset');
+        removeSaved().then(ready);
+      } else {
+        ready();
+      }
+    }],
+    onAppReady: () => { byId('cover').hidden = true; byId('canvas').focus(); },
+    onAppClosed: () => showMessage('CampusLoop is closed. Your data is saved.', true),
+    onAbort: () => showMessage('Something went wrong and the demo stopped.', true),
+  };
+  // The app reads the mouse once per frame, so a very fast click could start and
+  // end between two frames and be missed. Hold the release back for a frame.
+  let frame = 0;
+  let pressedAt = -9;
+  (function count() { frame++; requestAnimationFrame(count); })();
+  function whenSeen(action) {
+    const check = () => (frame > pressedAt + 2 ? action() : requestAnimationFrame(check));
+    check();
+  }
+  const stage = byId('canvas');
+  window.addEventListener('mousedown', () => { pressedAt = frame; }, true);
+  window.addEventListener('mouseup', (event) => {
+    if (event.target !== stage || frame > pressedAt + 2) return;
+    event.stopImmediatePropagation();
+    whenSeen(() => stage.dispatchEvent(new MouseEvent('mouseup', event)));
+  }, true);
+
+  // Touch: a drag scrolls, a tap becomes a click.
+  let finger = null;
+  const mouse = (type, touch) => stage.dispatchEvent(new MouseEvent(type, {
+    bubbles: true, cancelable: true, button: 0, buttons: type === 'mousedown' ? 1 : 0,
+    clientX: touch.clientX, clientY: touch.clientY, screenX: touch.screenX, screenY: touch.screenY,
+  }));
+  function onTouch(type, handler) {
+    stage.addEventListener(type, (event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      handler(event.changedTouches[0]);
+    }, { capture: true, passive: false });
+  }
+  onTouch('touchstart', (touch) => {
+    finger = { y: touch.clientY, start: touch.clientY, dragging: false };
+    mouse('mousemove', touch);
+  });
+  onTouch('touchmove', (touch) => {
+    if (!finger) return;
+    if (Math.abs(touch.clientY - finger.start) > 8) finger.dragging = true;
+    if (finger.dragging) Module.touchScroll = (Module.touchScroll || 0) + touch.clientY - finger.y;
+    finger.y = touch.clientY;
+  });
+  onTouch('touchend', (touch) => {
+    if (finger && !finger.dragging) {
+      mouse('mousemove', touch);
+      requestAnimationFrame(() => {
+        mouse('mousedown', touch);
+        mouse('mouseup', touch);
+      });
+    }
+    finger = null;
+  });
+  onTouch('touchcancel', () => { finger = null; });
+
+  byId('canvas').addEventListener('contextmenu', (event) => event.preventDefault());
+  if (typeof WebAssembly !== 'object') showMessage('This browser cannot run WebAssembly.', true);
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

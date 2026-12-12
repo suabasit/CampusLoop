@@ -1,0 +1,15 @@
+# Build output
+/build*/
+/out/
+/x64/
+.vs/
+.vscode/
+.cache/
+*.user
+CMakeUserPresets.json
+
+# Created by the app at run time. data/ holds accounts and the encryption key.
+data/
+backup/
+media/
+*.tmp

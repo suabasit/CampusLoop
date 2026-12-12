@@ -1,0 +1,7 @@
+add_executable(campusloop_tests test_core.cpp test_services.cpp)
+target_link_libraries(campusloop_tests PRIVATE campusloop_core)
+target_include_directories(campusloop_tests SYSTEM PRIVATE "${doctest_SOURCE_DIR}/doctest")
+if(MINGW)
+    target_link_options(campusloop_tests PRIVATE -static)
+endif()
+add_test(NAME campusloop_tests COMMAND campusloop_tests WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
